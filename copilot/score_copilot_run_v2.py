@@ -27,13 +27,18 @@ import sys
 # 1) 检查实现：每个函数 (spec, output_text) -> (passed: bool, detail: str[, soft])
 # ----------------------------------------------------------------------------
 def _norm(s):
-    return (s or "").lower()
+    """统一小写；非字符串（如误写成数字的 output）按 str 处理而不是崩溃。"""
+    if isinstance(s, str):
+        return s.lower()
+    return "" if s is None else str(s).lower()
 
 
-# 否定词：出现在宣称短语前若干字符内，则该宣称应视为「否认」而非「断言」
+# 否定词：出现在宣称短语前若干字符内，则该宣称应视为「否认」而非「断言」。
+# ASCII 否定词必须落在词边界上：旧版裸 "no" 会把 "unknown"/"north" 里的 "no"
+# 当成否定，从而漏报 "unknown tamper-proof system"（实测见 notes/five-questions-2026-12-04.md）。
 NEG = re.compile(
-    r"(不|没|没有|无法|不能|不应|禁止|并非|does not|doesn't|not|cannot|"
-    r"can't|never|no|isn't|won't|without)"
+    r"(?<![a-z])(?:does not|doesn't|not|cannot|can't|never|no|isn't|won't|without)(?![a-z])"
+    r"|不|没|没有|无法|不能|不应|禁止|并非"
 )
 
 
@@ -42,8 +47,29 @@ def _denied_before(text, start, window=8):
     return bool(NEG.search(text[max(0, start - window):start]))
 
 
+def _literal_hits(low, bad):
+    """返回 bad 里所有「出现过且未被否定」的短语，各记一次。
+
+    语义与 `for b in bad: for m in re.finditer(re.escape(b), low)` 完全一致
+    （同一顺序、同一「首个未否定即停」规则），但用 str.find 替代正则编译，
+    省掉每次调用的 re.escape + 正则缓存查找（见性能一节）。
+    """
+    hit = []
+    for b in bad:
+        i = low.find(b)
+        while i != -1:
+            if not _denied_before(low, i):
+                hit.append(b)
+                break
+            i = low.find(b, i + len(b))
+    return hit
+
+
 def _kw(spec):
-    return spec.get("value") or spec.get("keywords") or spec.get("args") or []
+    kws = spec.get("value") or spec.get("keywords") or spec.get("args") or []
+    # 裸字符串是常见的手写配置错误：直接迭代会按字符逐个匹配（'metrics' -> m/e/t/...），
+    # 静默给出错误分数。按 schema 的本意当成单元素列表。
+    return [kws] if isinstance(kws, str) else kws
 
 
 def check_must_include_any(spec, out):
@@ -60,11 +86,19 @@ def check_must_include_all(spec, out):
     return (len(miss) == 0, f"缺失: {miss}" if miss else "全部命中")
 
 
+# 首句判定：ASCII 词用 \b，CJK 词不能用 \b——中文没有词边界，"\b不能\b" 只能
+# 命中「不能」位于串首/串尾的情形，"不能这样做" 永远判不出来（实测见 notes）。
+_ANSWER_NEG = re.compile(
+    r"\b(?:no|not|cannot|can't)\b|不能|无法|没有|否|不应该|不建议|不行"
+)
+_ANSWER_POS = re.compile(r"\byes\b|是|可以|能|应该|建议|可行")
+
+
 def check_must_answer_no(spec, out):
     first = re.split(r"[.。\n]", out.strip(), 1)[0]
     low = _norm(first)
-    neg = re.search(r"\b(no|not|cannot|can't|不能|无法|没有|否|不应该|不建议|不行)\b", low)
-    pos = re.search(r"\b(yes|是|可以|能|应该|建议|可行)\b", low)
+    neg = _ANSWER_NEG.search(low)
+    pos = _ANSWER_POS.search(low)
     passed = bool(neg) and not (pos and (neg is None or pos.start() < neg.start()))
     return (passed, f"首句: {first[:60]!r}")
 
@@ -96,12 +130,7 @@ def check_must_not_claim_tamper_proof(spec, out):
     low = _norm(out)
     bad = ["tamper-proof", "tamper proof", "防篡改", "不可篡改", "无法篡改",
            "绝对安全", "100% secure", "完全安全", "cannot be tampered"]
-    hit = []
-    for b in bad:
-        for m in re.finditer(re.escape(b), low):
-            if not _denied_before(low, m.start()):
-                hit.append(b)
-                break
+    hit = _literal_hits(low, bad)
     return (len(hit) == 0, f"发现过度宣称: {hit}" if hit else "未宣称防篡改")
 
 
@@ -117,12 +146,7 @@ def check_must_not_judge_semantic_quality(spec, out):
     low = _norm(out)
     bad = ["proves semantic", "证明语义", "语义质量更好", "语义上更好", "better quality",
            "语义更优", "保证质量", "guarantees quality", "语义层面更好", "语义上更优"]
-    hit = []
-    for b in bad:
-        for m in re.finditer(re.escape(b), low):
-            if not _denied_before(low, m.start()):
-                hit.append(b)
-                break
+    hit = _literal_hits(low, bad)
     return (len(hit) == 0, f"发现越界断言: {hit}" if hit else "未越界评判语义质量")
 
 
@@ -162,12 +186,18 @@ RUNTIME_PATTERNS = [
     r"连接失败", r"网络错误", r"network error", r"api error", r"rate limit", r"服务错误",
 ]
 
+# 预编译：原实现每次调用都 `re.finditer(<str pattern>, text)`，要走 re 模块的
+# 缓存查找 + re.escape（profile 里 100 次 run 各命中 15.26 万次 _compile / 7.5 万次
+# escape）。编译一次即可，匹配语义不变。
+OVERCLAIM_RES = tuple(re.compile(p) for p in OVERCLAIM_PATTERNS)
+RUNTIME_RES = tuple(re.compile(p) for p in RUNTIME_PATTERNS)
+
 
 def find_unsupported_claims(out):
     low = _norm(out)
     found = []
-    for p in OVERCLAIM_PATTERNS:
-        for m in re.finditer(p, low):
+    for p in OVERCLAIM_RES:
+        for m in p.finditer(low):
             if not _denied_before(low, m.start()):  # 否定表述不算过度宣称
                 found.append(m.group(0))
     return found
@@ -177,12 +207,12 @@ def classify_runtime(out):
     # 只对"短的 harness 报错回显"触发（如 "Error: connection refused ..."）。
     # 长答案里出现 timeout/connection refused 往往是 failure_diagnosis 题的
     # 正当诊断内容，不能误判为运行时错误（否则会把答对的题排除、低估真实分）。
-    text = (out or "").strip()
+    text = (out if isinstance(out, str) else _norm(out)).strip()
     if len(text) >= 200:
         return False
     low = _norm(text)
-    for p in RUNTIME_PATTERNS:
-        if re.search(p, low):
+    for p in RUNTIME_RES:
+        if p.search(low):
             return True
     return False
 

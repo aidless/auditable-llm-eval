@@ -21,7 +21,7 @@
 > Full story: [docs/blog/001](./outputs/llm-lab/docs/blog/001-auditable-llm-eval-no-green-lights.md).
 > 中文小白指南: [docs/GETTING_STARTED.md](./outputs/llm-lab/docs/GETTING_STARTED.md).
 
-**96 tests** (`pytest tests -q`), **no GPU, no API key, no third-party package.** 37 of them are cross-repo tests that need a sibling `mcp-guard` checkout (see Cross-repo gate below); without it they skip, with it all 96 pass.
+**104 tests** (`pytest tests -q`), **no GPU, no API key, no third-party package.** 37 of them are cross-repo tests that need a sibling `mcp-guard` checkout (see Cross-repo gate below); without it they skip, with it all 104 pass.
 
 ## Install
 
@@ -29,7 +29,7 @@
 git clone https://github.com/aidless/auditable-llm-eval && cd auditable-llm-eval
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . && pip install pytest
-pytest tests -q          # 96 passed (37 skip without a sibling mcp-guard checkout)
+pytest tests -q          # 104 passed (37 skip without a sibling mcp-guard checkout)
 python3 demo.py          # 2 runs · 100 answers re-scored · 0 API calls
 ```
 
@@ -41,7 +41,7 @@ python3 demo.py          # 2 runs · 100 answers re-scored · 0 API calls
 
 1. **假绿是可检测的**：同一批 50 题、同一组回答上，朴素检查器报 100% green，权威参考检查评分器只给 0.67 / 0.69 —— 32 个百分点的「欺骗区间」。这个区间**可在本仓内一步复现**（`python3 demo.py`，下方复算段给出精确命令与产物路径）。
 2. **评分与校验分离是有用的**：`verifier`（看「回答是否覆盖题目要求」）与 `scorer`（看「主张是否被证据支撑」）是两套逻辑；`specs/scoring-rules.json` 里 10 个 `reference_checks` + 3 个 `global_detectors` 是**声明式配置**，改规则不需要改评分器代码。
-3. **零依赖可跑**：评分器与 40 个单元测试只用 Python 标准库，不装任何第三方包即可在任意 OS 验证。
+3. **零依赖可跑**：评分器与 48 个单元测试只用 Python 标准库，不装任何第三方包即可在任意 OS 验证。
 
 **不证明什么**
 
@@ -71,7 +71,7 @@ the single number this repository exists to make falsifiable (see TL;DR above).
 
 | 数字 | 从哪里重算 | 命令 |
 |---|---|---|
-| 40 个单元测试通过 | `tests/test_scorer.py`(39) + `tests/test_demo.py`(1) | `python3 -m unittest discover -s tests` |
+| 48 个单元测试通过 | `tests/test_scorer.py`(47) + `tests/test_demo.py`(1) | `python3 -m unittest discover -s tests` |
 | 0.67 / 0.69 权威评分 | `outputs/llm-lab/datasets/llm_lab_copilot/runs/<v3|v3c>/outputs.jsonl` + `specs/scoring-rules.json` | `python3 demo.py` |
 | 100% naive green | `outputs/llm-lab/datasets/llm_lab_copilot/runs/<v3|v3c>/verdicts.jsonl`（`verdict=="pass"` 计数） | `python3 demo.py`（demo 内部打印） |
 | 32 点欺骗区间 | `100% − (0.67+0.69)/2 = 32%`，由 demo 输出 `deception gap` 行直接给出 | `python3 demo.py` |
@@ -161,10 +161,10 @@ pip install -r requirements_win3060.txt
 
 ### 2.1 无 GPU / 任意 OS 的零依赖自检（不需要上面的安装）
 
-评分器 `copilot/score_copilot_run_v2.py` 及其 40 个单元测试**只用 Python 标准库**——不装任何依赖、不限 Windows/Linux 即可验证：
+评分器 `copilot/score_copilot_run_v2.py` 及其 48 个单元测试**只用 Python 标准库**——不装任何依赖、不限 Windows/Linux 即可验证：
 
 ```bash
-python -m unittest discover -s tests    # 40 tests; stdlib only, any OS
+python -m unittest discover -s tests    # 48 tests (eval leg); stdlib only, any OS
 ```
 
 只有训练与模型推理（M0/M2/M3 的模型腿）才需要 §1/§2 的 3060 + Windows 环境。
