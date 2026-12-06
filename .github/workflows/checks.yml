@@ -8,6 +8,7 @@ concurrency:
 
 jobs:
   tests:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -28,6 +29,7 @@ jobs:
   # (labels come from cases.jsonl), so it is exercised by tests rather than a
   # live scan step here.
   evolve-tests:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
       contents: read
