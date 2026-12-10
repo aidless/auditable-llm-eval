@@ -65,6 +65,16 @@ python3 demo.py
 Recomputing from the answer files matches both committed summaries — that is
 the single number this repository exists to make falsifiable (see TL;DR above).
 
+## 批量质检（单表模式，供应商日常形态）
+
+```bash
+# items.jsonl 每行: {"id", "output"|"answer", "reference_checks"|"checks": [...]}
+python3 batch_score.py --input items.jsonl --out-dir out/
+# n=.. scored=.. mean_score=..  →  out/scores.jsonl + summary.csv + report.html + summary.json
+```
+
+缺 id / 判据为空的行会整批拒绝（exit 2，不写半成品报告）；运行时错误行单独计数不进均分。
+
 ## 复算（Reproduction）
 
 所有 README 中的数字都能从本仓**落盘证据**重算，命令如下（零 API 调用，零第三方包）：
