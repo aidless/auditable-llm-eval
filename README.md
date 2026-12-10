@@ -156,7 +156,7 @@ Everything from here down documents the training leg in detail.
 - **GPU**：NVIDIA RTX 3060 6GB（Ampere，CUDA 12.x）。7B 在 6GB 上仅 batch=1/seq≤1536 且 OOM 风险高，不建议本地起步。
 - **OS**：Windows（本工程针对 Windows 调优；包名/路径为 win 适配，Linux 可改后运行）。
 - **Python**：3.11 或 3.12（unsloth 的 `windows-torch230` 自带 CUDA 12.1 torch，勿单独先装 torch）。
-- **磁盘**：3B 合并导出约 6GB（fp16）；HF 缓存与 arXiv 源码默认重定向到 **F 盘**（`F:/hf_cache`、`F:/arxiv_src`），不占 C 盘。
+- **磁盘**：3B 合并导出约 6GB（fp16）；HF 缓存与 arXiv 源码默认重定向到 **非 C 盘**（脚本内两个路径常量，按需修改），不占 C 盘。
 
 ---
 
@@ -280,7 +280,7 @@ python run_all.py --papers 200 --manuscript "你的稿件.tex" --reviews "review
 
 1. **3060 必进 low 档**：`train_lora.py` 的 `env_check` 阈值 `6.5GB`，RTX 3060（6.0GB）**任何运行都会默认降为 `batch=2 / seq=2048`**（安全优先，零 OOM）。确认 `nvidia-smi` 峰值 < 5.0GB 后，可显式 `--batch 4 --seq-len 4096` 覆盖以恢复"舒适区"吞吐；OOM 即回退。
 2. **arXiv 正文级会降级为摘要**：arXiv 服务端现网对 `/e-print/`、`/src/` 返回 PDF（非源码包），live 抓取大量降级。**要稳定正文级，用 `--from-dir` 传入浏览器手动下载的源码 tarball**。脚本打印 `正文级成功 N / 降级为摘要 M`。
-3. **C 盘重定向已写死默认**：HF 缓存 `F:/hf_cache`、arXiv 源码 `F:/arxiv_src`，不占 C 盘（治本策略）。
+3. **缓存重定向有默认值**：HF 缓存与 arXiv 源码默认放非 C 盘（脚本内路径常量可改），不占 C 盘（治本策略）。
 4. **不要单独先装 torch**：让 `unsloth[windows-torch230]` 决定 torch/CUDA 版本。
 5. **训练需 GPU**：M0/M2 训练与 M3 模型推理必须在 3060 执行；M1 数据腿与 `eval_mc` 判分可在任意环境。
 
@@ -301,7 +301,7 @@ python run_all.py --papers 200 --manuscript "你的稿件.tex" --reviews "review
 
 ## 8. 与技能包的关系
 
-`low-vram-llm-finetune.zip` 是本工作流的**固化技能包**（`SKILL.md` + `references/finetune_playbook.md` + `scripts/`，用户级技能位于 `~/.workbuddy/skills/low-vram-llm-finetune/`）。它描述"如何在低显存 GPU 上做领域专家微调"的通用方法，可复用于其他项目；**本目录是该方法在 `F:/test` 的一次具体实例化**（含你的方案与运行产物）。两者脚本一致：修改技能需同步回技能目录并重建 zip。
+`low-vram-llm-finetune.zip` 是本工作流的**固化技能包**（`SKILL.md` + `references/finetune_playbook.md` + `scripts/`，用户级技能位于 `~/.workbuddy/skills/low-vram-llm-finetune/`）。它描述"如何在低显存 GPU 上做领域专家微调"的通用方法，可复用于其他项目；**本目录是该方法的一次具体实例化**（含你的方案与运行产物）。两者脚本一致：修改技能需同步回技能目录并重建 zip。
 
 ---
 
