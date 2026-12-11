@@ -29,7 +29,7 @@
 git clone https://github.com/aidless/auditable-llm-eval && cd auditable-llm-eval
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . && pip install pytest
-pytest tests -q          # 104 passed (37 skip without a sibling mcp-guard checkout)
+pytest tests -q          # 111 passed with a sibling mcp-guard checkout; 74 passed/37 skipped without it (2026-12-11)
 python3 demo.py          # 2 runs · 100 answers re-scored · 0 API calls
 ```
 
