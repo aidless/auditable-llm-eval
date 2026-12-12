@@ -21,7 +21,34 @@
 > Full story: [docs/blog/001](./outputs/llm-lab/docs/blog/001-auditable-llm-eval-no-green-lights.md).
 > 中文小白指南: [docs/GETTING_STARTED.md](./outputs/llm-lab/docs/GETTING_STARTED.md).
 
-**104 tests** (`pytest tests -q`), **no GPU, no API key, no third-party package.** 37 of them are cross-repo tests that need a sibling `mcp-guard` checkout (see Cross-repo gate below); without it they skip, with it all 104 pass.
+**120 tests** (`pytest tests -q`), **no GPU, no API key, no third-party package.** Some are cross-repo tests that need a sibling `mcp-guard` checkout (see Cross-repo gate below); without it they skip.
+
+## Confound control（分数必须带运行元数据）
+
+一份分数如果不写清 harness、思考档、split 和样本量，就不能和另一份
+分数比较：同模型换 harness 能差 8.7 分，思考档 low→max 能从 37 涨到
+69（2026-12 评测笔记）。把不同 harness/思考档的分数合并排名，本质上
+和本仓要堵的假绿是同一种错误。
+
+每次运行用 [`eval_manifest.py`](./eval_manifest.py) 落一份
+`eval_manifest.json`：
+
+| 字段 | 含义 | 缺失时 |
+|---|---|---|
+| `harness` | 运行器身份（脚本/harness 名+版本） | `UNKNOWN` |
+| `thinking_budget` | 思考档（如 `low`/`max`/`n/a-deterministic`） | `UNKNOWN` |
+| `split` | 数据划分（train/dev/test 或题库名） | `UNKNOWN` |
+| `n` | 本次实际样本量 | `UNKNOWN` |
+
+规则只有一条：**缺字段写 `UNKNOWN`，不猜**。`load_manifest` 读旧文件
+缺字段同样补 `UNKNOWN`，绝不从文件名反推；`validate_manifest` 列出
+仍是 `UNKNOWN` 的字段，消费方可以据此拒收这次运行。`eval/run_cases.py`
+已接入：报告里带 `manifest`，`--save` 时同时写根目录的
+`eval_manifest.json`；思考档/split 用 `--thinking-budget` / `--split`
+传入，不给就是 `UNKNOWN`。
+
+对比两份分数前先对 manifest：模型相同、harness 或思考档不同，差异
+先记在配置头上，不记在模型头上。
 
 ## Install
 

@@ -36,6 +36,8 @@ REQUIRED = ("id", "axis", "question", "expected", "mode", "verify", "source")
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from eval_manifest import build_manifest, write_manifest  # noqa: E402
+
 
 def die(msg: str) -> "NoReturn":
     """题库自身有问题 → exit 2（与文件头文档一致；exit 1 专留给 case 失败）。"""
@@ -112,6 +114,12 @@ def main() -> int:
     ap.add_argument("--selftest", action="store_true", help="篡改一条期望值，必须变红")
     ap.add_argument("--save", action="store_true",
                     help="把本次结果写到 eval/run-report.json（默认不写，保持工作树干净）")
+    ap.add_argument("--harness", default="eval/run_cases.py",
+                    help="运行器身份，写进 manifest（默认本脚本）")
+    ap.add_argument("--thinking-budget", default=None,
+                    help="思考档；不给则 manifest 记 UNKNOWN，不猜")
+    ap.add_argument("--split", default=None,
+                    help="数据划分；不给则 manifest 记 UNKNOWN，不猜")
     args = ap.parse_args()
 
     rows = load_cases(CASES)
@@ -130,13 +138,18 @@ def main() -> int:
         if not r["ok"]:
             failed_by_axis.setdefault(r["axis"], []).append(r["id"])
 
+    manifest = build_manifest(harness=args.harness,
+                              thinking_budget=args.thinking_budget,
+                              split=args.split, n=len(rows))
     payload = {"total": len(rows), "passed": passed, "failed": len(rows) - passed,
                "selftest": args.selftest, "failed_by_axis": failed_by_axis,
-               "results": results}
+               "manifest": manifest, "results": results}
     if args.save:
         out = REPO_ROOT / "eval" / "run-report.json"
         out.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"[saved] {out.relative_to(REPO_ROOT)}", file=sys.stderr)
+        mout = write_manifest(REPO_ROOT / "eval_manifest.json", manifest)
+        print(f"[saved] {mout.relative_to(REPO_ROOT)}", file=sys.stderr)
 
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=1))

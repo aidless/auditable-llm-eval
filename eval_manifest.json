@@ -1,0 +1,6 @@
+{
+ "harness": "eval/run_cases.py",
+ "thinking_budget": "UNKNOWN",
+ "split": "UNKNOWN",
+ "n": 20
+}
