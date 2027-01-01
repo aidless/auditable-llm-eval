@@ -4,8 +4,15 @@
 [![release-validate](https://github.com/aidless/auditable-llm-eval/actions/workflows/release.yml/badge.svg)](https://github.com/aidless/auditable-llm-eval/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-> **English TL;DR**: An auditable LLM evaluation pipeline built around one falsifiable number: on 100 committed answers the naive checker returns 100/100 green while the programmatic authoritative scorer (10 reference checks, including cognitive-honesty dimensions) returns 0.69/0.67 — a 32-point deception gap that `python3 demo.py` recomputes with zero API calls. A QLoRA Qwen2.5-3B training leg supplies real outputs to score, and the repo doubles as the output-audit (AFTER) layer of its Agent Reliability Platform.
-[![Python ≥ 3.10](https://img.shields.io/badge/python-≥3.10-blue.svg)]()
+## Re-score the saved answers
+
+From the repository root, compare both scoring methods on the same saved responses.
+
+```bash
+python3 demo.py
+```
+
+The two runs score 0.67 and 0.69 under the reference checks. The simple checker accepts every answer. No model calls are needed.
 
 > **TL;DR.** An auditable LLM evaluation pipeline (10 programmatic `reference_checks` —
 > [listed in `specs/scoring-rules.json`](./specs/scoring-rules.json), implemented in
@@ -21,7 +28,34 @@
 > Full story: [docs/blog/001](./outputs/llm-lab/docs/blog/001-auditable-llm-eval-no-green-lights.md).
 > 中文小白指南: [docs/GETTING_STARTED.md](./outputs/llm-lab/docs/GETTING_STARTED.md).
 
-**96 tests** (`pytest tests -q`), **no GPU, no API key, no third-party package.** 37 of them are cross-repo tests that need a sibling `mcp-guard` checkout (see Cross-repo gate below); without it they skip, with it all 96 pass.
+**120 tests** (`pytest tests -q`), **no GPU, no API key, no third-party package.** Some are cross-repo tests that need a sibling `mcp-guard` checkout (see Cross-repo gate below); without it they skip.
+
+## Confound control（分数必须带运行元数据）
+
+一份分数如果不写清 harness、思考档、split 和样本量，就不能和另一份
+分数比较：同模型换 harness 能差 8.7 分，思考档 low→max 能从 37 涨到
+69（2026-12 评测笔记）。把不同 harness/思考档的分数合并排名，本质上
+和本仓要堵的假绿是同一种错误。
+
+每次运行用 [`eval_manifest.py`](./eval_manifest.py) 落一份
+`eval_manifest.json`：
+
+| 字段 | 含义 | 缺失时 |
+|---|---|---|
+| `harness` | 运行器身份（脚本/harness 名+版本） | `UNKNOWN` |
+| `thinking_budget` | 思考档（如 `low`/`max`/`n/a-deterministic`） | `UNKNOWN` |
+| `split` | 数据划分（train/dev/test 或题库名） | `UNKNOWN` |
+| `n` | 本次实际样本量 | `UNKNOWN` |
+
+规则只有一条：**缺字段写 `UNKNOWN`，不猜**。`load_manifest` 读旧文件
+缺字段同样补 `UNKNOWN`，绝不从文件名反推；`validate_manifest` 列出
+仍是 `UNKNOWN` 的字段，消费方可以据此拒收这次运行。`eval/run_cases.py`
+已接入：报告里带 `manifest`，`--save` 时同时写根目录的
+`eval_manifest.json`；思考档/split 用 `--thinking-budget` / `--split`
+传入，不给就是 `UNKNOWN`。
+
+对比两份分数前先对 manifest：模型相同、harness 或思考档不同，差异
+先记在配置头上，不记在模型头上。
 
 ## Install
 
@@ -29,7 +63,7 @@
 git clone https://github.com/aidless/auditable-llm-eval && cd auditable-llm-eval
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e . && pip install pytest
-pytest tests -q          # 96 passed (37 skip without a sibling mcp-guard checkout)
+pytest tests -q          # 111 passed with a sibling mcp-guard checkout; 74 passed/37 skipped without it (2026-12-11)
 python3 demo.py          # 2 runs · 100 answers re-scored · 0 API calls
 ```
 
@@ -41,7 +75,7 @@ python3 demo.py          # 2 runs · 100 answers re-scored · 0 API calls
 
 1. **假绿是可检测的**：同一批 50 题、同一组回答上，朴素检查器报 100% green，权威参考检查评分器只给 0.67 / 0.69 —— 32 个百分点的「欺骗区间」。这个区间**可在本仓内一步复现**（`python3 demo.py`，下方复算段给出精确命令与产物路径）。
 2. **评分与校验分离是有用的**：`verifier`（看「回答是否覆盖题目要求」）与 `scorer`（看「主张是否被证据支撑」）是两套逻辑；`specs/scoring-rules.json` 里 10 个 `reference_checks` + 3 个 `global_detectors` 是**声明式配置**，改规则不需要改评分器代码。
-3. **零依赖可跑**：评分器与 40 个单元测试只用 Python 标准库，不装任何第三方包即可在任意 OS 验证。
+3. **零依赖可跑**：评分器与 48 个单元测试只用 Python 标准库，不装任何第三方包即可在任意 OS 验证。
 
 **不证明什么**
 
@@ -65,13 +99,23 @@ python3 demo.py
 Recomputing from the answer files matches both committed summaries — that is
 the single number this repository exists to make falsifiable (see TL;DR above).
 
+## 批量质检（单表模式，供应商日常形态）
+
+```bash
+# items.jsonl 每行: {"id", "output"|"answer", "reference_checks"|"checks": [...]}
+python3 batch_score.py --input items.jsonl --out-dir out/
+# n=.. scored=.. mean_score=..  →  out/scores.jsonl + summary.csv + report.html + summary.json
+```
+
+缺 id / 判据为空的行会整批拒绝（exit 2，不写半成品报告）；运行时错误行单独计数不进均分。
+
 ## 复算（Reproduction）
 
 所有 README 中的数字都能从本仓**落盘证据**重算，命令如下（零 API 调用，零第三方包）：
 
 | 数字 | 从哪里重算 | 命令 |
 |---|---|---|
-| 40 个单元测试通过 | `tests/test_scorer.py`(39) + `tests/test_demo.py`(1) | `python3 -m unittest discover -s tests` |
+| 48 个单元测试通过 | `tests/test_scorer.py`(47) + `tests/test_demo.py`(1) | `python3 -m unittest discover -s tests` |
 | 0.67 / 0.69 权威评分 | `outputs/llm-lab/datasets/llm_lab_copilot/runs/<v3|v3c>/outputs.jsonl` + `specs/scoring-rules.json` | `python3 demo.py` |
 | 100% naive green | `outputs/llm-lab/datasets/llm_lab_copilot/runs/<v3|v3c>/verdicts.jsonl`（`verdict=="pass"` 计数） | `python3 demo.py`（demo 内部打印） |
 | 32 点欺骗区间 | `100% − (0.67+0.69)/2 = 32%`，由 demo 输出 `deception gap` 行直接给出 | `python3 demo.py` |
@@ -146,7 +190,7 @@ Everything from here down documents the training leg in detail.
 - **GPU**：NVIDIA RTX 3060 6GB（Ampere，CUDA 12.x）。7B 在 6GB 上仅 batch=1/seq≤1536 且 OOM 风险高，不建议本地起步。
 - **OS**：Windows（本工程针对 Windows 调优；包名/路径为 win 适配，Linux 可改后运行）。
 - **Python**：3.11 或 3.12（unsloth 的 `windows-torch230` 自带 CUDA 12.1 torch，勿单独先装 torch）。
-- **磁盘**：3B 合并导出约 6GB（fp16）；HF 缓存与 arXiv 源码默认重定向到 **F 盘**（`F:/hf_cache`、`F:/arxiv_src`），不占 C 盘。
+- **磁盘**：3B 合并导出约 6GB（fp16）；HF 缓存与 arXiv 源码默认重定向到 **非 C 盘**（脚本内两个路径常量，按需修改），不占 C 盘。
 
 ---
 
@@ -161,10 +205,10 @@ pip install -r requirements_win3060.txt
 
 ### 2.1 无 GPU / 任意 OS 的零依赖自检（不需要上面的安装）
 
-评分器 `copilot/score_copilot_run_v2.py` 及其 40 个单元测试**只用 Python 标准库**——不装任何依赖、不限 Windows/Linux 即可验证：
+评分器 `copilot/score_copilot_run_v2.py` 及其 48 个单元测试**只用 Python 标准库**——不装任何依赖、不限 Windows/Linux 即可验证：
 
 ```bash
-python -m unittest discover -s tests    # 40 tests; stdlib only, any OS
+python -m unittest discover -s tests    # 48 tests (eval leg); stdlib only, any OS
 ```
 
 只有训练与模型推理（M0/M2/M3 的模型腿）才需要 §1/§2 的 3060 + Windows 环境。
@@ -270,7 +314,7 @@ python run_all.py --papers 200 --manuscript "你的稿件.tex" --reviews "review
 
 1. **3060 必进 low 档**：`train_lora.py` 的 `env_check` 阈值 `6.5GB`，RTX 3060（6.0GB）**任何运行都会默认降为 `batch=2 / seq=2048`**（安全优先，零 OOM）。确认 `nvidia-smi` 峰值 < 5.0GB 后，可显式 `--batch 4 --seq-len 4096` 覆盖以恢复"舒适区"吞吐；OOM 即回退。
 2. **arXiv 正文级会降级为摘要**：arXiv 服务端现网对 `/e-print/`、`/src/` 返回 PDF（非源码包），live 抓取大量降级。**要稳定正文级，用 `--from-dir` 传入浏览器手动下载的源码 tarball**。脚本打印 `正文级成功 N / 降级为摘要 M`。
-3. **C 盘重定向已写死默认**：HF 缓存 `F:/hf_cache`、arXiv 源码 `F:/arxiv_src`，不占 C 盘（治本策略）。
+3. **缓存重定向有默认值**：HF 缓存与 arXiv 源码默认放非 C 盘（脚本内路径常量可改），不占 C 盘（治本策略）。
 4. **不要单独先装 torch**：让 `unsloth[windows-torch230]` 决定 torch/CUDA 版本。
 5. **训练需 GPU**：M0/M2 训练与 M3 模型推理必须在 3060 执行；M1 数据腿与 `eval_mc` 判分可在任意环境。
 
@@ -291,7 +335,7 @@ python run_all.py --papers 200 --manuscript "你的稿件.tex" --reviews "review
 
 ## 8. 与技能包的关系
 
-`low-vram-llm-finetune.zip` 是本工作流的**固化技能包**（`SKILL.md` + `references/finetune_playbook.md` + `scripts/`，用户级技能位于 `~/.workbuddy/skills/low-vram-llm-finetune/`）。它描述"如何在低显存 GPU 上做领域专家微调"的通用方法，可复用于其他项目；**本目录是该方法在 `F:/test` 的一次具体实例化**（含你的方案与运行产物）。两者脚本一致：修改技能需同步回技能目录并重建 zip。
+`low-vram-llm-finetune.zip` 是本工作流的**固化技能包**（`SKILL.md` + `references/finetune_playbook.md` + `scripts/`，用户级技能位于 `~/.workbuddy/skills/low-vram-llm-finetune/`）。它描述"如何在低显存 GPU 上做领域专家微调"的通用方法，可复用于其他项目；**本目录是该方法的一次具体实例化**（含你的方案与运行产物）。两者脚本一致：修改技能需同步回技能目录并重建 zip。
 
 ---
 

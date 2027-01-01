@@ -4,6 +4,12 @@
  "failed": 0,
  "selftest": false,
  "failed_by_axis": {},
+ "manifest": {
+  "harness": "eval/run_cases.py",
+  "thinking_budget": "UNKNOWN",
+  "split": "UNKNOWN",
+  "n": 20
+ },
  "results": [
   {
    "id": "AE-01",

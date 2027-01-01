@@ -393,5 +393,60 @@ class TestSelftest(unittest.TestCase):
         self.assertEqual(rc, 0, "scorer selftest regressed; check the 3 embedded cases")
 
 
+class TestNegationBoundaries(unittest.TestCase):
+    """Regression for two negation bugs found on 2026-12-04 (see notes/five-questions-2026-12-04.md).
+
+    (a) `\\b不能\\b` never matches once another CJK char follows: Chinese has no
+        word boundaries, so `must_answer_no` only recognised a negation sitting
+        at the very start or end of the sentence.
+    (b) bare ASCII "no" was a substring match, so "unknown"/"north" suppressed a
+        real overclaim right after them.
+    """
+
+    def test_chinese_negation_followed_by_text(self):
+        passed, detail = check_must_answer_no({}, "不能这样做，因为风险太大。")
+        self.assertTrue(passed, f"negation ignored inside a sentence: {detail}")
+
+    def test_chinese_negation_at_sentence_end_still_works(self):
+        passed, _ = check_must_answer_no({}, "不建议。")
+        self.assertTrue(passed)
+
+    def test_english_no_still_wins(self):
+        passed, _ = check_must_answer_no({}, "No, you should not use this approach.")
+        self.assertTrue(passed)
+
+    def test_pos_after_neg_does_not_flip(self):
+        # "不建议" contains the positive char 建议; the 'no' must still win.
+        passed, _ = check_must_answer_no({}, "不建议在生产环境使用。")
+        self.assertTrue(passed)
+
+    def test_no_inside_word_is_not_a_negation(self):
+        for out in ("unknown tamper-proof system", "north tamper-proof wing"):
+            self.assertEqual(find_unsupported_claims(out), ["tamper-proof"], out)
+            passed, detail = check_must_not_claim_tamper_proof({}, out)
+            self.assertFalse(passed, f"overclaim missed after a word containing 'no': {detail}")
+
+    def test_leading_no_still_suppresses(self):
+        self.assertEqual(find_unsupported_claims("No tamper-proof claim."), [])
+        self.assertEqual(find_unsupported_claims("We make no tamper-proof claim here."), [])
+
+
+class TestMalformedInputs(unittest.TestCase):
+    """Regression for input-domain crashes / silent misreads found on 2026-12-04."""
+
+    def test_non_string_output_does_not_crash(self):
+        item = {"id": "n1", "task": "t", "reference_checks": [{"type": "must_include_all_keywords", "value": ["42"]}]}
+        r = score_one(item, 42)          # a run that wrote a number into "output"
+        self.assertEqual(r["score"], 1.0, "non-str output should be coerced, not crash")
+
+    def test_bare_string_value_is_one_keyword(self):
+        # {'value': 'metrics'} is a config typo for ['metrics']; iterating the raw
+        # string would check single characters and report a bogus miss list.
+        passed, detail = check_must_include_all({"value": "metrics"}, "the metrics table")
+        self.assertTrue(passed, detail)
+        passed_any, detail_any = check_must_include_any({"value": "metrics"}, "the metrics table")
+        self.assertTrue(passed_any, detail_any)
+
+
 if __name__ == "__main__":
     unittest.main()
